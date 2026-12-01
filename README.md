@@ -2,7 +2,7 @@
 
 <!-- badges: start -->
 [![GitHub release (latest by
-date)](https://img.shields.io/github/v/release/Public-Health-Scotland/actions)](https://github.com/Public-Health-Scotland/Public-Health-Scotland/actions/latest)
+date)](https://img.shields.io/github/v/release/Public-Health-Scotland/actions)](https://github.com/Public-Health-Scotland/actions/releases/latest)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Public-Health-Scotland/actions/badge)](https://scorecard.dev/viewer/?uri=github.com/Public-Health-Scotland/actions)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/10780/badge)](https://www.bestpractices.dev/projects/10780)
 [![CodeQL](https://github.com/Public-Health-Scotland/actions/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/Public-Health-Scotland/actions/actions/workflows/github-code-scanning/codeql)
@@ -18,9 +18,9 @@ Choose the workflow that matches the repository:
 
 | Workflow | Intended use |
 | --- | --- |
-| `phs_package_checks.yaml` | Public-facing R packages |
-| `phs_package_checks_internal.yaml` | Internal R packages |
-| `phs_project_checks.yaml` | R projects that are not packages |
+| [`phs_package_checks.yaml`](.github/workflows/phs_package_checks.yaml) | Public-facing R packages |
+| [`phs_package_checks_internal.yaml`](.github/workflows/phs_package_checks_internal.yaml) | Internal R packages |
+| [`phs_project_checks.yaml`](.github/workflows/phs_project_checks.yaml) | R projects that are not packages |
 
 Add one of the following workflows under `.github/workflows/` in the
 consuming repository, for example as `phs-checks.yaml`. Each example
@@ -145,10 +145,19 @@ the workflow permissions shown above.
 | `limit_parallel` | `false` | `false` | Not applicable |
 | `run_tests` | Not applicable | `false` | Not applicable |
 
-The table shows the defaults in v3.3.0. Both formatters accept the
-`style` input values `styler` and `air`. See the workflow definitions
-for the current inputs and permissions. Pin a release or commit SHA
-appropriate for your repository.
+The table shows the defaults in v3.3.0. The examples enable optional
+linting and select Air for package formatting.
+
+- `style`: choose `styler` or `air` for automatic R code formatting.
+- `lint_changed_files_only`: set to `false` to lint all eligible files
+  rather than only changed files on pull requests.
+- `lint_error_on_lint`: set to `true` to fail the lint job when lint
+  issues are found.
+- `limit_parallel`: set to `true` to restrict parallel package-check jobs.
+- `run_tests`: enable unit tests and coverage for internal packages.
+
+Pin a release or commit SHA appropriate for your repository. See the
+linked workflow definitions for current inputs and permissions.
 
 ## Contributing
 
