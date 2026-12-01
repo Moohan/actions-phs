@@ -1,7 +1,21 @@
-# Workflow derived from https://github.com/r-lib/actions/tree/v2/examples
-# Need help debugging build failures? Start at https://github.com/r-lib/actions#where-to-find-help
 on:
   workflow_call:
+    inputs:
+      args:
+        required: false
+        type: string
+        default: 'c("--no-manual", "--as-cran")'
+        description: "Arguments passed to the args parameter of rcmdcheck (must be an R expression)"
+      build_args:
+        required: false
+        type: string
+        default: 'c("--no-manual")'
+        description: "Arguments passed to the build_args parameter of rcmdcheck (must be an R expression)"
+      error-on:
+        required: false
+        type: string
+        default: '"warning"'
+        description: "Check failure threshold passed to rcmdcheck (quoted R string)"
 
 name: R-CMD-check-core.yaml
 
@@ -9,34 +23,55 @@ permissions:
   contents: read
 
 jobs:
-  R-CMD-check-core:
-    runs-on: ${{ matrix.config.os }}
-    name: Core R-CMD-check – ${{ matrix.config.os }} (${{ matrix.config.r }})
+  R-CMD-check-linux:
+    name: Core R-CMD-check – ubuntu-latest (${{ matrix.r }})
+    runs-on: ubuntu-latest
+    # Run the job inside a Rocker image
+    container:
+      image: rocker/r-ver:${{ matrix.r == 'release' && 'latest' || matrix.r }}
+
     strategy:
       fail-fast: false
       matrix:
-        config:
-          # Core environments - always run these, even on draft PRs
-          - {os: ubuntu-latest, r: 'release'}
-          - {os: windows-latest, r: '4.4.1'} # RStudio Desktop
-          - {os: ubuntu-latest, r: '4.4.2'} # Posit Workbench
-          - {os: ubuntu-latest, r: '4.5.1'} # Posit Workbench
+        r:
+          - release # current CRAN release
+          - "4.6.1" # Posit Workbench baseline
+          - "4.5.3" # Posit Workbench baseline
+          - "4.4.3" # Posit Workbench baseline
+
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
 
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
-      - uses: r-lib/actions/setup-pandoc@6f6e5bc62fba3a704f74e7ad7ef7676c5c6a2590 # v2.11.4
-      - uses: r-lib/actions/setup-r@6f6e5bc62fba3a704f74e7ad7ef7676c5c6a2590 # v2.11.4
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
-          r-version: ${{ matrix.config.r }}
-          use-public-rspm: true
-      - uses: r-lib/actions/setup-r-dependencies@6f6e5bc62fba3a704f74e7ad7ef7676c5c6a2590 # v2.11.4
+          egress-policy: audit
+
+      - name: Install system dependencies 
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git qpdf curl jq wget sudo
+          
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          
+      - name: Set up Pandoc
+        uses: r-lib/actions/setup-pandoc@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        
+      - name: Install dependencies
+        uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         with:
           extra-packages: any::rcmdcheck
           needs: check
-      - uses: r-lib/actions/check-r-package@6f6e5bc62fba3a704f74e7ad7ef7676c5c6a2590 # v2.11.4
+          
+      - name: Run R-CMD-check
+        uses: r-lib/actions/check-r-package@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         with:
           upload-snapshots: true
-          build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
+          args: ${{ inputs.args }}
+          build_args: ${{ inputs.build_args }}
+          error-on: ${{ inputs.error-on }}

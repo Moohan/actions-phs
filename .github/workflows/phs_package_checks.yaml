@@ -8,14 +8,39 @@ on:
         type: boolean
         default: false
         description: "Limit concurrent jobs in general and specifically limit R-CMD-check to 3 in parallel (default: false)"
+      lint:
+        required: false
+        type: boolean
+        default: false
+        description: "Lint the package using lintr"
+      lint_changed_files_only:
+        required: false
+        type: boolean
+        default: true
+        description: "By default, only files changed in the PR will be linted; if you want to lint all files, set this to false"
+      lint_error_on_lint:
+        required: false
+        type: boolean
+        default: false
+        description: "Fail the lint job when lint issues are found"
+      style:
+        required: false
+        type: string
+        default: styler
+        description: "Code formatter to use: styler or air"
+
+    secrets:
+      PHS_ACTIONS_TOKEN:
+        required: false
+      CODECOV_TOKEN:
+        required: false
 
 name: phs_package_checks.yaml
 
-permissions:
-  contents: read
-  pull-requests: read
-  statuses: read
-  
+concurrency:
+  group: ${{ format('phs-package-checks-{0}-{1}', github.repository, github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: true
+
 jobs:
   # Initial job to post status
   init:
@@ -23,8 +48,13 @@ jobs:
     permissions:
       statuses: write
     steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - name: Create initial status check
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             await github.rest.repos.createCommitStatus({
@@ -35,74 +65,135 @@ jobs:
               description: 'Package checks in progress',
               context: 'PHS Package Checks'
             });
-  Style_and_document:
-    uses: ./.github/workflows/phs_style_and_document.yaml
+  Style:
+    needs: [init]
+    uses: $/.github/workflows/phs_style.yaml
+    with:
+      style: ${{ inputs.style }}
     permissions:
       contents: write
       pull-requests: write
-    secrets: inherit
+    secrets:
+      PHS_ACTIONS_TOKEN: ${{ secrets.PHS_ACTIONS_TOKEN }}
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}
+      group: ${{ github.workflow }}-style-${{ github.ref }}
       cancel-in-progress: true
+      
+  Document:
+    needs: [Style]
+    uses: $/.github/workflows/phs_document.yaml
+    permissions:
+      contents: write
+      pull-requests: write
+    secrets:
+      PHS_ACTIONS_TOKEN: ${{ secrets.PHS_ACTIONS_TOKEN }}
+    concurrency:
+      group: ${{ github.workflow }}-document-${{ github.ref }}
+      cancel-in-progress: true
+      
+  Build_README:
+    needs: [Document]
+    uses: $/.github/workflows/phs_build_readme.yaml
+    permissions:
+      contents: write
+      pull-requests: write
+    secrets:
+      PHS_ACTIONS_TOKEN: ${{ secrets.PHS_ACTIONS_TOKEN }}
+    concurrency:
+      group: ${{ github.workflow }}-build-readme-${{ github.ref }}
+      cancel-in-progress: true
+      
   R-CMD-check-core:
-    needs: [Style_and_document]
-    uses: ./.github/workflows/phs_R-CMD-check-core.yaml
+    needs: [Document]
+    uses: $/.github/workflows/phs_R-CMD-check-core.yaml
     permissions:
       contents: read
-    secrets: inherit
     concurrency:
       group: ${{ inputs.limit_parallel == false && format('r-cmd-check-{0}-{1}', github.workflow, github.run_id) || 'phs-core-check-queue' }}
       cancel-in-progress: false
+      
   R-CMD-check-extended:
-    needs: [Style_and_document]
-    uses: ./.github/workflows/phs_R-CMD-check-extended.yaml
+    needs: [Document]
+    if: ${{ !github.event.pull_request.draft }}
+    uses: $/.github/workflows/phs_R-CMD-check-extended.yaml
     permissions:
       contents: read
-    secrets: inherit
     concurrency:
       group: ${{ inputs.limit_parallel == false && format('r-cmd-check-{0}-{1}', github.workflow, github.run_id) || 'package-checks-queue' }}
       cancel-in-progress: false
-  R-CMD-check-no-suggests:
-    needs: [R-CMD-check-core]
-    uses: ./.github/workflows/phs_R-CMD-check-no-suggests.yaml
-    permissions:
-      contents: read
-    secrets: inherit
-    concurrency:
-      group: ${{ inputs.limit_parallel == false && format('r-cmd-check-{0}-{1}', github.workflow, github.run_id) || 'package-checks-queue' }}
-      cancel-in-progress: false
+      
   test-coverage:
-    needs: [R-CMD-check-core]
-    uses: ./.github/workflows/phs_test_coverage.yaml
+    needs: [Document]
+    uses: $/.github/workflows/phs_test_coverage.yaml
     permissions:
       contents: read
-    secrets: inherit
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     concurrency:
       group: ${{ inputs.limit_parallel == false && format('test-coverage-{0}-{1}', github.workflow, github.run_id) || 'package-checks-queue' }}
       cancel-in-progress: false
+      
+  lint:
+    needs: [Style]
+    if: ${{ inputs.lint && github.event_name == 'pull_request' }}
+    uses: $/.github/workflows/phs_lint.yaml
+    with:
+      changed_files_only: ${{ inputs.lint_changed_files_only }}
+      error_on_lint: ${{ inputs.lint_error_on_lint }}
+    permissions:
+      contents: read
+      pull-requests: read
+      
   pkgdown:
-    needs: [Style_and_document]
-    uses: ./.github/workflows/phs_pkgdown.yaml
+    needs:
+      - Document
+      - Build_README
+      - R-CMD-check-core
+      - R-CMD-check-extended
+      - test-coverage
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') }}
+    uses: $/.github/workflows/phs_pkgdown.yaml
     permissions:
       contents: write
-    secrets: inherit
-# Final job to update status
+      
+  # Final job to update status
   finalize:
-    needs: [Style_and_document, R-CMD-check-core, test-coverage, pkgdown]
+    needs:
+      - Style
+      - Document
+      - Build_README
+      - R-CMD-check-core
+      - R-CMD-check-extended
+      - test-coverage
+      - lint
+      - pkgdown
     runs-on: ubuntu-latest
     if: always()
     permissions:
       statuses: write
     steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - name: Update final status
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const allSuccess = ${{ needs.Style_and_document.result == 'success' && 
-                                    needs.R-CMD-check-core.result == 'success' && 
-                                    needs.test-coverage.result == 'success' && 
-                                    needs.pkgdown.result == 'success' }};
-            
+            const allSuccess = ${{ needs.Style.result == 'success' &&
+                       needs.Document.result == 'success' &&
+                       needs.Build_README.result == 'success' &&
+                       needs.R-CMD-check-core.result == 'success' &&
+                       (needs.R-CMD-check-extended.result == 'success' ||
+                        needs.R-CMD-check-extended.result == 'skipped') &&
+                       needs.test-coverage.result == 'success' &&
+                       (needs.lint.result == 'success' ||
+                        needs.lint.result == 'skipped') &&
+                       (needs.pkgdown.result == 'success' ||
+                        needs.pkgdown.result == 'skipped')
+                    }};
+
             await github.rest.repos.createCommitStatus({
               owner: context.repo.owner,
               repo: context.repo.repo,
